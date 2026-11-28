@@ -340,6 +340,8 @@ stall_v30(word32 port, int is_read, int is_16bit, int supply)
 
 /* A 16-bit access to the port pair at port & ~1, as MAME's x86_port_r:
  * mask 0x00ff the even byte, 0xff00 the odd one, 0xffff both */
+static int	g_pcx_in_restart_all = -1;
+
 static word32
 x86_port_r(word32 port, word32 mask)
 {
@@ -352,11 +354,23 @@ x86_port_r(word32 port, word32 mask)
 		base++;
 	}
 	routing = g_pcx->apple_io ? 0 : port_routing(base);
+	if(g_pcx_in_restart_all < 0) {
+		g_pcx_in_restart_all = getenv("EMUBUDDY_PCXPORT_LATCH") ? 2 : 0;
+	}
+	if(routing && g_pcx_trace) {
+		printf("pcxport: IN %03x routing %x\n", base, routing);
+	}
 	if(routing == 0) {
 		/* the dual-ported RAM is all there is */
-	} else if(!(routing & 1)) {
-		/* the mailbox already holds the answer; the Apple runs
-		 *  afterwards and what it leaves is for the next read */
+	} else if(!(routing & 1) && (routing == 0x0a || g_pcx_in_restart_all == 2)) {
+		/* the keyboard controller's status ($0A ports, as $64):
+		 *  the mailbox already holds the answer; the Apple runs
+		 *  afterwards and what it leaves is for the next read.
+		 *  Other even routings are answered by the Apple too: the
+		 *  clock (APLCLOCK's $2C0 = the year's low byte) needs
+		 *  the fresh value, so those reads run again like the odd
+		 *  ones. EMUBUDDY_PCXPORT_LATCH=1: MAME's way, all even
+		 *  routings latched. */
 		stall_v30(base, 1, mask == 0xffff, 0);
 	} else if(base != g_pcx->in_restart) {
 		g_pcx->in_restart = base;
