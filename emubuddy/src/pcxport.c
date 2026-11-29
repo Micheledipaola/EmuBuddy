@@ -739,6 +739,17 @@ v30_intr(x86emu_t *emu, u8 num, unsigned type)
 		printf("pcxport: V30 exception %02x type %03x at %04x:%04x\n",
 			num, type, g_v30->x86.saved_cs, g_v30->x86.saved_eip);
 	}
+	if(!(type & 0xff00) && num == 0x2f && g_pcx_trace &&
+				(g_v30->x86.R_AX >> 8) == 0x11 &&
+				getenv("EMUBUDDY_PCXPORT_REDIR")) {
+		printf("pcxport: INT 2F %04x\n", g_v30->x86.R_AX & 0xffff);
+	}
+	if(!(type & 0xff00) && num == 0x21 && g_pcx_trace &&
+				getenv("EMUBUDDY_PCXPORT_REDIR")) {
+		printf("pcxport: INT 21 %04x bx %04x cx %04x\n",
+			g_v30->x86.R_AX & 0xffff, g_v30->x86.R_BX & 0xffff,
+			g_v30->x86.R_CX & 0xffff);
+	}
 	if(!(type & 0xff00) && num == 0x13 && g_pcx_trace >= 3) {
 		if(g_int13_buf != 0xffffffff) {
 			printf("pcxport:   last read:");
@@ -1234,6 +1245,11 @@ pcx_exp_write(int off, unsigned val, dword64 dfcyc)
 		break;
 	case 0x704:
 		ptr_w(g_pcx->ptr, val);
+		if(g_pcx_trace && (g_pcx->ptr & 0x800000)) {
+			/* AEPC.SYSTEM's answer to a command block ($67B3) */
+			printf("pcxport: command at %05x done, status %02x\n",
+				g_pcx->ptr & 0xfffff, val);
+		}
 		break;
 	case 0x705:
 		g_pcx->cc00 = (g_pcx->cc00 & 0xffff) | (val << 16);
