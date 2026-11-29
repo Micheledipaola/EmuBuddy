@@ -77,6 +77,10 @@ typedef struct {
 	int	irq_enable;
 	int	irq_raised;
 	word32	data_pending;		/* 0x80: the V30 waits for the Apple */
+	word32	timer_pending;		/* 0x20: the PIT's channel 0 ticked */
+	word32	pit_count;		/* channel 0's count, 1-65536 */
+	word32	pit_rw, pit_hi_next, pit_lo;
+	dword64	pit_next_dfcyc;		/* when channel 0 ticks next */
 	word32	in_restart;		/* port of an IN to run again, or -1 */
 	int	stalled;		/* the V30 waits for $CF32 bit 7 */
 	int	apple_io;		/* the Apple, not the V30, is at a port */
@@ -156,7 +160,8 @@ update_irq(void)
 {
 	int	want;
 
-	want = g_pcx->data_pending && g_pcx->irq_enable;
+	want = (g_pcx->data_pending || g_pcx->timer_pending) &&
+							g_pcx->irq_enable;
 	if(want && !g_pcx->irq_raised) {
 		add_irq(IRQ_PENDING_PCXPORT);
 	} else if(!want && g_pcx->irq_raised) {
@@ -444,6 +449,67 @@ v30_in8_(word32 port)
 	return x86_port_r(port, 0x00ff) & 0xff;
 }
 
+/* The card's PIT (a uPD71054, i8254-compatible), channel 0 only: the PC's
+ * 18.2 Hz heartbeat. Its output doesn't reach the V30: it sets $CF32 bit 5
+ * and interrupts the Apple, whose driver ($2175, $424A) takes the tick
+ * with a write of $20 to $CF32 and raises the PC's IRQ 0 itself. The
+ * ports stay in the dual-ported RAM as well; here we only watch the count. */
+static void
+pit_write(word32 port, unsigned val)
+{
+	if(port == 0x43) {
+		if((val >> 6) == 0 && ((val >> 4) & 3)) {	/* channel 0 */
+			g_pcx->pit_rw = (val >> 4) & 3;
+			g_pcx->pit_hi_next = (g_pcx->pit_rw == 2);
+		}
+		return;
+	}
+	switch(g_pcx->pit_rw) {
+	case 1:
+		g_pcx->pit_count = val;
+		break;
+	case 2:
+		g_pcx->pit_count = val << 8;
+		break;
+	default:
+		if(!g_pcx->pit_hi_next) {
+			g_pcx->pit_lo = val;
+			g_pcx->pit_hi_next = 1;
+			return;
+		}
+		g_pcx->pit_hi_next = 0;
+		g_pcx->pit_count = g_pcx->pit_lo | (val << 8);
+		break;
+	}
+	if(g_pcx->pit_count == 0) {
+		g_pcx->pit_count = 0x10000;
+	}
+	g_pcx->pit_next_dfcyc = 0;	/* starts again with the new count */
+}
+
+/* One count of the PIT is 1/1193182 s; dfcyc is 1.020484 MHz << 16 */
+static void
+pit_tick(dword64 dfcyc)
+{
+	dword64	period;
+
+	period = ((dword64)g_pcx->pit_count * 1020484ULL << 16) / 1193182ULL;
+	if(period < (1ULL << 16)) {
+		period = 1ULL << 16;
+	}
+	if(g_pcx->pit_next_dfcyc == 0 || dfcyc > g_pcx->pit_next_dfcyc + 8 * period) {
+		g_pcx->pit_next_dfcyc = dfcyc + period;
+		return;
+	}
+	if(dfcyc >= g_pcx->pit_next_dfcyc) {
+		g_pcx->pit_next_dfcyc += period;
+		if(!g_pcx->timer_pending) {
+			g_pcx->timer_pending = 0x20;
+			update_irq();
+		}
+	}
+}
+
 static void
 v30_out8(word32 port, unsigned val)
 {
@@ -457,6 +523,9 @@ v30_out8(word32 port, unsigned val)
 	if(port >= 0x3d0 && port <= 0x3df) {
 		cga_write(port, val);
 		return;
+	}
+	if(port == 0x40 || port == 0x43) {
+		pit_write(port, val & 0xff);
 	}
 	if(port & 1) {
 		x86_port_w(port, (val & 0xff) << 8, 0xff00);
@@ -914,6 +983,17 @@ screen_dump(dword64 dfcyc)
 		return;
 	}
 	g_pcx_screen_next = (dfcyc >> 16) + 1020484;	/* 1 s */
+	{	/* EMUBUDDY_PCXPORT_DUMP=linear,len: hex dump of the PC's memory */
+		const char *d = getenv("EMUBUDDY_PCXPORT_DUMP");
+		unsigned a, n, i;
+		if(d && sscanf(d, "%x,%x", &a, &n) == 2) {
+			for(i = 0; i < n; i++) {
+				if(!(i & 15)) printf("\npcxport: mem %05x:", a + i);
+				printf(" %02x", v30_mem_r8(a + i));
+			}
+			printf("\n");
+		}
+	}
 	if(g_pcx_screen_dump > 1) {
 		printf("pcxport: V30 at %04x:%04x flags %04x%s%s%s%s%s\n",
 			g_v30->x86.R_CS, g_v30->x86.R_IP, g_v30->x86.R_FLG & 0xffff,
@@ -956,6 +1036,9 @@ pcxport_event(dword64 dfcyc)
 	g_pcx->event_queued = 0;
 	if(!g_pcx_slot_in_use) {
 		return;			/* the card was taken out */
+	}
+	if(!g_pcx->halt_line && !g_pcx->reset_line) {
+		pit_tick(dfcyc);
 	}
 	v30_run(PCX_SLICE_FCYC * PCX_INSTR_PER_FCYC);
 	if(g_pcx_screen_dump) {
@@ -1040,7 +1123,8 @@ pcx_exp_read(int off, dword64 dfcyc)
 		 *  "not this card" ($2167) */
 		return (g_pcx->regs[reg] & 0x7f) | (g_pcx->irq_enable ? 0x80 : 0);
 	case 0x732:
-		return (g_pcx->regs[reg] & 0x7f) | g_pcx->data_pending;
+		return (g_pcx->regs[reg] & 0x5f) | g_pcx->data_pending |
+							g_pcx->timer_pending;
 	case 0x731:
 		return g_pcx->cpu_status | (g_pcx->regs[0x331] & 0xcf);
 	case 0x736:
@@ -1184,6 +1268,10 @@ pcx_exp_write(int off, unsigned val, dword64 dfcyc)
 			g_pcx->stalled = 0;
 			update_irq();
 		}
+		if(val & 0x20) {	/* the timer tick is taken ($424A) */
+			g_pcx->timer_pending = 0;
+			update_irq();
+		}
 		break;
 	default:
 		g_pcx->regs[off & 0x3ff] = val;
@@ -1207,6 +1295,11 @@ pcx_reset(void)
 	g_pcx->stalled = 0;
 	g_pcx->in_restart = 0xffffffff;
 	g_pcx->data_pending = 0;
+	g_pcx->timer_pending = 0;
+	g_pcx->pit_count = 0x10000;
+	g_pcx->pit_rw = 3;
+	g_pcx->pit_hi_next = 0;
+	g_pcx->pit_next_dfcyc = 0;
 	g_pcx->irq_enable = 0;
 	g_pcx->apple_io = 0;
 	g_pcx->hlt_wait = 0;
