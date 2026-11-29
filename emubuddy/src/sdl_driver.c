@@ -27,6 +27,7 @@
 #include "defc.h"
 #include "pathutil.h"
 #include "ui.h"
+#include "pcxport.h"
 #include "uthernet2.h"
 #include "webgate.h"
 void fujinet_run_stop(void);
@@ -1632,6 +1633,17 @@ sdl_poll_events(void)
 		case SDL_EVENT_MOUSE_BUTTON_UP:
 			SDL_ConvertEventToRenderCoordinates(win->renderer, &ev);
 			mask = sdl_button_mask(ev.button.button);
+			if((mask & 6) && g_pcxport_slot && pcxport_screen_on()) {
+				/* The PC's mouse (AE's Mouse Systems emulation,
+				 *  manual p. 174): right = Apple button + Control,
+				 *  middle = Apple button + Shift. KEGS would take
+				 *  them for "faster" and the debugger. */
+				g_pct_c025_or = (ev.type ==
+					SDL_EVENT_MOUSE_BUTTON_DOWN) ?
+					((mask & 4) ? 2 : 1) : 0;
+				sdl_update_modifiers(win);
+				mask = 1;
+			}
 			mx = video_scale_mouse_x(win->kimage_ptr, (int)ev.button.x, 0);
 			my = video_scale_mouse_y(win->kimage_ptr,
 				(int)ev.button.y - UI_TOP_H, 0);
@@ -1777,7 +1789,8 @@ sdl_dev_drops(Window_info *win, int frames)
 }
 
 /* EMUBUDDY_MOUSE="frame:op:x:y;..." op d = move then press 2 frames later,
- * m = move, u = move then release 2 frames later (logical coordinates). */
+ * m = move, u = move then release 2 frames later, r / R = the same with the
+ * right button (logical coordinates). */
 static void
 sdl_dev_mouse(Window_info *win, int frames)
 {
@@ -1801,10 +1814,12 @@ sdl_dev_mouse(Window_info *win, int frames)
 					e.motion.state = SDL_BUTTON_LMASK;
 				}
 			} else {
-				e.type = (op == 'd') ? SDL_EVENT_MOUSE_BUTTON_DOWN :
+				e.type = (op == 'd' || op == 'r') ?
+						SDL_EVENT_MOUSE_BUTTON_DOWN :
 						SDL_EVENT_MOUSE_BUTTON_UP;
-				e.button.button = SDL_BUTTON_LEFT;
-				e.button.down = (op == 'd');
+				e.button.button = (op == 'r' || op == 'R') ?
+					SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
+				e.button.down = (op == 'd' || op == 'r');
 				e.button.clicks = 1;
 				e.button.x = wx;
 				e.button.y = wy;

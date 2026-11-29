@@ -80,7 +80,7 @@ typedef struct {
 	word32	timer_pending;		/* 0x20: the PIT's channel 0 ticked */
 	word32	pit_count;		/* channel 0's count, 1-65536 */
 	word32	pit_rw, pit_hi_next, pit_lo;
-	dword64	pit_next_dfcyc;		/* when channel 0 ticks next */
+	double	pit_next_time;		/* when channel 0 ticks next (host) */
 	word32	in_restart;		/* port of an IN to run again, or -1 */
 	int	stalled;		/* the V30 waits for $CF32 bit 7 */
 	int	apple_io;		/* the Apple, not the V30, is at a port */
@@ -484,25 +484,32 @@ pit_write(word32 port, unsigned val)
 	if(g_pcx->pit_count == 0) {
 		g_pcx->pit_count = 0x10000;
 	}
-	g_pcx->pit_next_dfcyc = 0;	/* starts again with the new count */
+	g_pcx->pit_next_time = 0.0;	/* starts again with the new count */
 }
 
-/* One count of the PIT is 1/1193182 s; dfcyc is 1.020484 MHz << 16 */
+/* The heartbeat follows the host's clock, not the emulated one: at
+ * Unlimited speed the emulated second is far shorter than a real one, and
+ * the PC's time, and Windows's double-click (two clicks within so many
+ * ticks), must match the person at the mouse. One count of the PIT is
+ * 1/1193182 s. */
 static void
-pit_tick(dword64 dfcyc)
+pit_tick(void)
 {
-	dword64	period;
+	static int	calls = 0;
+	double		now, period;
 
-	period = ((dword64)g_pcx->pit_count * 1020484ULL << 16) / 1193182ULL;
-	if(period < (1ULL << 16)) {
-		period = 1ULL << 16;
+	if(++calls < 16) {
+		return;			/* get_dtime() costs a system call */
 	}
-	if(g_pcx->pit_next_dfcyc == 0 || dfcyc > g_pcx->pit_next_dfcyc + 8 * period) {
-		g_pcx->pit_next_dfcyc = dfcyc + period;
+	calls = 0;
+	now = get_dtime();
+	period = g_pcx->pit_count / 1193182.0;
+	if(g_pcx->pit_next_time == 0.0 || now > g_pcx->pit_next_time + 8 * period) {
+		g_pcx->pit_next_time = now + period;
 		return;
 	}
-	if(dfcyc >= g_pcx->pit_next_dfcyc) {
-		g_pcx->pit_next_dfcyc += period;
+	if(now >= g_pcx->pit_next_time) {
+		g_pcx->pit_next_time += period;
 		if(!g_pcx->timer_pending) {
 			g_pcx->timer_pending = 0x20;
 			update_irq();
@@ -1038,7 +1045,7 @@ pcxport_event(dword64 dfcyc)
 		return;			/* the card was taken out */
 	}
 	if(!g_pcx->halt_line && !g_pcx->reset_line) {
-		pit_tick(dfcyc);
+		pit_tick();
 	}
 	v30_run(PCX_SLICE_FCYC * PCX_INSTR_PER_FCYC);
 	if(g_pcx_screen_dump) {
@@ -1299,7 +1306,7 @@ pcx_reset(void)
 	g_pcx->pit_count = 0x10000;
 	g_pcx->pit_rw = 3;
 	g_pcx->pit_hi_next = 0;
-	g_pcx->pit_next_dfcyc = 0;
+	g_pcx->pit_next_time = 0.0;
 	g_pcx->irq_enable = 0;
 	g_pcx->apple_io = 0;
 	g_pcx->hlt_wait = 0;
