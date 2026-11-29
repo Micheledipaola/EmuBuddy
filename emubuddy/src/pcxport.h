@@ -10,6 +10,7 @@ void	pcxport_attach(int slot);
 void	pcxport_event(dword64 dfcyc);
 /* video.c: the PC's picture (the ColorView daughterboard) */
 int	pcxport_screen_on(void);
+extern int	g_pcxport_show_apple;	/* Machine menu: IIgs screen over the PC's */
 int	pcxport_screen_border(void);
 void	pcxport_screen_draw(word32 *wptr, int pitch, const word32 *pal,
 							word32 frame);

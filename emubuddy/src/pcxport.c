@@ -121,12 +121,16 @@ static Slot_card g_pcx_card = {
 static unsigned
 ram_r(word32 addr)
 {
+	/* the card decodes 20 address bits: PCTQUIT.COM's pointer has bit 23
+	 *  set as its "quit" flag ($C828 bit 7), and it reaches the same RAM */
+	addr &= 0xfffff;
 	return (addr < PCX_RAM_SIZE) ? g_pcx->ram[addr] : 0xff;
 }
 
 static void
 ram_w(word32 addr, unsigned val)
 {
+	addr &= 0xfffff;
 	if(addr < PCX_RAM_SIZE) {
 		g_pcx->ram[addr] = val;
 	}
@@ -138,6 +142,7 @@ static void
 ptr_w(word32 addr, unsigned val)
 {
 	ram_w(addr, val);
+	addr &= 0xfffff;
 	if(addr >= 0xb0000 && addr <= 0xbffff) {
 		g_pcx->vram[addr & (PCX_VRAM_SIZE - 1)] = val;
 	}
@@ -737,6 +742,8 @@ v30_run(word32 n)
  * instead of the IIgs's. AEPC.SYSTEM turns the CGA on when it starts the PC
  * and off when the PC stops; the Control Panel is on the CGA too. */
 
+int	g_pcxport_show_apple = 0;	/* Machine menu: show the IIgs */
+
 int
 pcxport_screen_on(void)
 {
@@ -744,6 +751,12 @@ pcxport_screen_on(void)
 
 	if(apple_only < 0) {	/* for tests: always show the IIgs's screen */
 		apple_only = getenv("EMUBUDDY_PCXPORT_APPLE_SCREEN") != 0;
+	}
+	/* Machine > Show IIgs Screen: the ColorView switched by hand, e.g.
+	 *  for a desk accessory (Apple-Ctrl-Esc), drawn on the IIgs's screen
+	 *  while the CGA stays on */
+	if(g_pcxport_show_apple) {
+		return 0;
 	}
 	/* The CGA's "video on" alone, not whether the V30 runs: AEPC.SYSTEM
 	 *  halts the V30 and draws its Control Panel on the CGA itself */
