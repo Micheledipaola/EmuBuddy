@@ -1001,6 +1001,19 @@ screen_dump(dword64 dfcyc)
 		return;
 	}
 	g_pcx_screen_next = (dfcyc >> 16) + 1020484;	/* 1 s */
+	{	/* EMUBUDDY_PCLOG=file: executed bank 0 addresses (engine_c.c) */
+		extern byte g_pclog[65536];
+		extern int g_pclog_on;
+		const char *f = getenv("EMUBUDDY_PCLOG");
+		FILE	*fp;
+		if(f) {
+			g_pclog_on = 1;
+			if((fp = fopen(f, "wb"))) {
+				fwrite(g_pclog, 1, 65536, fp);
+				fclose(fp);
+			}
+		}
+	}
 	{	/* EMUBUDDY_PCXPORT_DUMP=linear,len: hex dump of the PC's memory */
 		const char *d = getenv("EMUBUDDY_PCXPORT_DUMP");
 		unsigned a, n, i;
@@ -1206,6 +1219,14 @@ pcx_control_set(unsigned val)		/* $CF31 */
 static void
 pcx_exp_write(int off, unsigned val, dword64 dfcyc)
 {
+	{	/* EMUBUDDY_PCLOG: start counting at the first card access */
+		static int cleared;
+		extern byte g_pclog[65536];
+		if(!cleared && getenv("EMUBUDDY_PCLOG")) {
+			memset(g_pclog, 0, sizeof(g_pclog));
+			cleared = 1;
+		}
+	}
 	val &= 0xff;
 	if(off < 0x400) {
 		if(off >= 0x3d0 && off <= 0x3df) {
@@ -1350,6 +1371,9 @@ pcx_reset(void)
 void
 pcxport_attach(int slot)
 {
+	{	extern int g_pclog_on;
+		if(getenv("EMUBUDDY_PCLOG")) g_pclog_on = 1;
+	}
 	if(slot != 1 && slot != 2 && slot != 4) {
 		slot = 0;	/* 3 is 80 columns, 5 and 6 the drives, 7 the
 				 *  hard disks */

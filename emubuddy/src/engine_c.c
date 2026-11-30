@@ -838,8 +838,17 @@ get_remaining_operands(word32 addr, word32 opcode, word32 psr,
 	return arg;
 }
 
+/* EMUBUDDY_PCLOG: which bank 0 addresses ran as opcodes, and with which
+ *  flags (bit 0 ran, 1 m, 2 x, 3 e); dumped by pcxport.c (dev tool) */
+byte	g_pclog[65536];
+int	g_pclog_on = 0;
+
 #define FETCH_OPCODE							\
 	addr = kpc;							\
+	if(g_pclog_on && !(kpc & 0xff0000)) {				\
+		g_pclog[kpc & 0xffff] |= 1 | ((psr & 0x20) ? 2 : 0) |	\
+			((psr & 0x10) ? 4 : 0) | ((psr & 0x100) ? 8 : 0);\
+	}								\
 	CYCLES_PLUS_2;							\
 	stat = GET_PAGE_INFO_RD(((addr) >> 8) & 0xffff);		\
 	wstat = PTR2WORD(stat) & 0xff;					\
