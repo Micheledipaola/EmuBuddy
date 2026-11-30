@@ -2078,7 +2078,7 @@ sdl_dev_snapshot(Window_info *win)
 	if(sdl_dev_multisnap(win, frames)) {
 		g_quit_requested = 1;
 	}
-	{	/* EMUBUDDY_TYPE="frame:text" types into the IIgs ('|' = Return) */
+	{	/* EMUBUDDY_TYPE="frame:text" types into the IIgs ('|' = Return, '~' = Esc) */
 		const char *t = getenv("EMUBUDDY_TYPE");
 		int f2, n2;
 
@@ -2087,7 +2087,7 @@ sdl_dev_snapshot(Window_info *win)
 
 			if(f2 == frames) {
 				for(; *s && *s != ';'; s++) {
-					adb_paste_add_buf(*s == '|' ? 13 : *s);
+					adb_paste_add_buf(*s == '|' ? 13 : (*s == '~' ? 27 : *s));
 				}
 			}
 			t = strchr(t + n2, ';');
