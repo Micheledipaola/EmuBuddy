@@ -326,6 +326,18 @@ port_routing(word32 port)
 	return (port & 1) ? (entry >> 4) : (entry & 0x0f);
 }
 
+/* On the card the CGA's registers are written by the 6502 ($CF2C-$CF2F):
+ * AEPC.SYSTEM routes ports 3D0-3D9 to itself, relays them, and keeps the
+ * status port 3DA in the dual-ported RAM, flipping its retrace bits. When
+ * the host routes the mode port, the V30's CGA accesses take that path
+ * (dual-ported RAM, one stop per access, 16-bit ones included); otherwise
+ * they reach the CGA directly, as before. */
+static int
+cga_routed(void)
+{
+	return port_routing(0x3d8) != 0;
+}
+
 /* The V30 has touched a port the Apple looks after: it waits until the
  * Apple writes $CF32 bit 7. For a read whose answer the Apple works out,
  * the IN is run again afterwards (MAME does the same). */
@@ -439,7 +451,8 @@ v30_in8(word32 port)
 	unsigned	val;
 
 	val = v30_in8_(port);
-	if(g_pcx_trace >= 4) {
+	if(g_pcx_trace >= 4 || (getenv("EMUBUDDY_CGALOG") &&
+			(port & 0xffff) >= 0x3d0 && (port & 0xffff) <= 0x3d9)) {
 		printf("pcxport: v30 in  %03x = %02x\n", port & 0xffff, val);
 	}
 	return val;
@@ -452,7 +465,7 @@ v30_in8_(word32 port)
 	if(port >= 0x400) {
 		return 0xff;
 	}
-	if(port >= 0x3d0 && port <= 0x3df) {
+	if(port >= 0x3d0 && port <= 0x3df && !cga_routed()) {
 		return cga_read(port);
 	}
 	if(port & 1) {
@@ -533,13 +546,15 @@ static void
 v30_out8(word32 port, unsigned val)
 {
 	port &= 0xffff;
-	if(g_pcx_trace >= 4) {
+	if(g_pcx_trace >= 4 || (getenv("EMUBUDDY_CGALOG") &&
+			((port >= 0x3d0 && port <= 0x3df) || (port >= 0x30 &&
+			port <= 0x35)) && port != 0x3da)) {
 		printf("pcxport: v30 out %03x = %02x\n", port, val & 0xff);
 	}
 	if(port >= 0x400) {
 		return;
 	}
-	if(port >= 0x3d0 && port <= 0x3df) {
+	if(port >= 0x3d0 && port <= 0x3df && !cga_routed()) {
 		cga_write(port, val);
 		return;
 	}
@@ -557,7 +572,7 @@ static word32
 v30_in16(word32 port)
 {
 	port &= 0xffff;
-	if(!(port & 1) && port < 0x3d0) {
+	if(!(port & 1) && (port < 0x3d0 || (port < 0x400 && cga_routed()))) {
 		return x86_port_r(port, 0xffff);
 	}
 	/* an odd port, or the CGA: two byte cycles, as on the 8086 */
@@ -568,7 +583,8 @@ static void
 v30_out16(word32 port, word32 val)
 {
 	port &= 0xffff;
-	if(!(port & 1) && port < 0x3d0) {
+	if(!(port & 1) && (port < 0x3d0 || (port < 0x400 && cga_routed()))) {
+		/* one 16-bit access: one stop for the Apple ($CF31 bit 6) */
 		x86_port_w(port, val & 0xffff, 0xffff);
 		return;
 	}
@@ -1013,6 +1029,20 @@ screen_dump(dword64 dfcyc)
 		return;
 	}
 	g_pcx_screen_next = (dfcyc >> 16) + 1020484;	/* 1 s */
+	{	/* EMUBUDDY_PCXPORT_DUMP65=file: the IIgs's memory, raw: banks 0
+		 *  and 1 (the language card as KEGS keeps it), $E0 and $E1,
+		 *  then banks 2-15. A dev tool, rewritten once a second. */
+		const char *f = getenv("EMUBUDDY_PCXPORT_DUMP65");
+		FILE	*fp;
+		extern byte *g_memory_ptr;
+		extern byte *g_slow_memory_ptr;
+		if(f && (fp = fopen(f, "wb"))) {
+			fwrite(g_memory_ptr, 1, 0x20000, fp);
+			fwrite(g_slow_memory_ptr, 1, 0x20000, fp);
+			fwrite(g_memory_ptr + 0x20000, 1, 0xe0000, fp);
+			fclose(fp);
+		}
+	}
 	{	/* EMUBUDDY_PCLOG=file: executed bank 0 addresses (engine_c.c) */
 		extern byte g_pclog[65536];
 		extern int g_pclog_on;
@@ -1122,7 +1152,7 @@ pcx_exp_read(int off, dword64 dfcyc)
 
 	(void)dfcyc;
 	if(off < 0x400) {		/* $C800-$CBFF: the V30's ports */
-		if(off >= 0x3d0 && off <= 0x3df) {
+		if(off >= 0x3d0 && off <= 0x3df && !cga_routed()) {
 			return cga_read(off);
 		}
 		return g_pcx->ports[off];
@@ -1169,7 +1199,10 @@ pcx_exp_read(int off, dword64 dfcyc)
 		return (g_pcx->regs[reg] & 0x5f) | g_pcx->data_pending |
 							g_pcx->timer_pending;
 	case 0x731:
-		return g_pcx->cpu_status | (g_pcx->regs[0x331] & 0xcf);
+		/* bit 3: the CGA's vertical sync, about 1 ms of each 60 Hz
+		 *  frame (AEPC waits for it before changing the mode) */
+		return g_pcx->cpu_status | (g_pcx->regs[0x331] & 0xc7) |
+			((((dfcyc >> 16) % 17030) < 1000) ? 0x08 : 0);
 	case 0x736:
 		/* modifier keys, for a IIe; the IIgs driver reads $C025.
 		 *  Nothing pressed: control and shift high, caps lock off */
@@ -1241,7 +1274,7 @@ pcx_exp_write(int off, unsigned val, dword64 dfcyc)
 	}
 	val &= 0xff;
 	if(off < 0x400) {
-		if(off >= 0x3d0 && off <= 0x3df) {
+		if(off >= 0x3d0 && off <= 0x3df && !cga_routed()) {
 			cga_write(off, val);
 			return;
 		}
