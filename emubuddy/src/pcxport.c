@@ -822,7 +822,7 @@ v30_run(word32 n)
 }
 
 /* ------------------------------------------------------------------ */
-/* The PC's picture. On a real card the ColorView daughterboard sits
+/* The PC's picture. On a real card the Color Switch daughterboard sits
  * between the IIgs and its monitor and puts the PC Transporter's picture
  * on the screen while the CGA sends one. Here: while the CGA's mode
  * register has "video on" (bit 3), video.c shows this picture
@@ -839,7 +839,7 @@ pcxport_screen_on(void)
 	if(apple_only < 0) {	/* for tests: always show the IIgs's screen */
 		apple_only = getenv("EMUBUDDY_PCXPORT_APPLE_SCREEN") != 0;
 	}
-	/* Machine > Show IIgs Screen: the ColorView switched by hand, e.g.
+	/* Machine > Show IIgs Screen: the Color Switch toggled by hand, e.g.
 	 *  for a desk accessory (Apple-Ctrl-Esc), drawn on the IIgs's screen
 	 *  while the CGA stays on */
 	if(g_pcxport_show_apple) {

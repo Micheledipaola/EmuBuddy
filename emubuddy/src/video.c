@@ -2227,7 +2227,7 @@ video_form_change_rects()
 	g_cycs_in_xredraw += (end_time - start_time);
 }
 
-/* EmuBuddy: the PC Transporter's picture. Its ColorView daughterboard sits
+/* EmuBuddy: the PC Transporter's picture. Its Color Switch daughterboard sits
  * between the IIgs and the monitor and shows the PC's CGA picture while the
  * card sends one (pcxport_screen_on); then the IIgs's picture comes back.
  * Called at the end of each frame, before the change rectangles are made. */
