@@ -338,6 +338,15 @@ cga_routed(void)
 	return port_routing(0x3d8) != 0;
 }
 
+/* The same for the PIT: AEPC routes 040-043 and copies the V30's writes
+ * to the card's PIT ($CF28-$CF2B). When the host routes port 043, the
+ * count comes only from those writes. */
+static int
+pit_routed(void)
+{
+	return port_routing(0x43) != 0;
+}
+
 /* The V30 has touched a port the Apple looks after: it waits until the
  * Apple writes $CF32 bit 7. For a read whose answer the Apple works out,
  * the IN is run again afterwards (MAME does the same). */
@@ -558,7 +567,7 @@ v30_out8(word32 port, unsigned val)
 		cga_write(port, val);
 		return;
 	}
-	if(port == 0x40 || port == 0x43) {
+	if((port == 0x40 || port == 0x43) && !pit_routed()) {
 		pit_write(port, val & 0xff);
 	}
 	if(port & 1) {
@@ -1332,6 +1341,16 @@ pcx_exp_write(int off, unsigned val, dword64 dfcyc)
 	case 0x720: case 0x721: case 0x722: case 0x723:
 	case 0x724: case 0x725: case 0x726: case 0x727:
 		ism_write(off, val);
+		break;
+	case 0x728:		/* the card's PIT, written by the 6502 */
+		if(pit_routed()) {
+			pit_write(0x40, val);
+		}
+		break;
+	case 0x72b:
+		if(pit_routed()) {
+			pit_write(0x43, val);
+		}
 		break;
 	case 0x72c:
 		cga_write(0x3d6, val);
