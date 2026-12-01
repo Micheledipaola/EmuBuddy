@@ -131,6 +131,18 @@ ram_r(word32 addr)
 	return (addr < PCX_RAM_SIZE) ? g_pcx->ram[addr] : 0xff;
 }
 
+/* The Apple's pointer reads: B0000-BFFFF is the CGA's own memory, as for
+ * the pointer's writes (ptr_w) */
+static unsigned
+ptr_rd(word32 addr)
+{
+	addr &= 0xfffff;
+	if(addr >= 0xb0000 && addr <= 0xbffff) {
+		return g_pcx->vram[addr & (PCX_VRAM_SIZE - 1)];
+	}
+	return ram_r(addr);
+}
+
 static void
 ram_w(word32 addr, unsigned val)
 {
@@ -1130,11 +1142,11 @@ pcx_exp_read(int off, dword64 dfcyc)
 	case 0x702:
 		return (g_pcx->ptr >> 16) & 0xff;
 	case 0x703:
-		val = ram_r(g_pcx->ptr);
+		val = ptr_rd(g_pcx->ptr);
 		g_pcx->ptr = (g_pcx->ptr + 1) & 0xffffff;
 		return val;
 	case 0x704:
-		return ram_r(g_pcx->ptr);
+		return ptr_rd(g_pcx->ptr);
 	case 0x705:
 		return (g_pcx->cc00 >> 16) & 0xff;
 	case 0x706:
@@ -1373,6 +1385,8 @@ pcxport_attach(int slot)
 {
 	{	extern int g_pclog_on;
 		if(getenv("EMUBUDDY_PCLOG")) g_pclog_on = 1;
+		/* EMUBUDDY_SHOWAPPLE: start with Machine > Show IIgs Screen on */
+		if(getenv("EMUBUDDY_SHOWAPPLE")) g_pcxport_show_apple = 1;
 	}
 	if(slot != 1 && slot != 2 && slot != 4) {
 		slot = 0;	/* 3 is 80 columns, 5 and 6 the drives, 7 the
